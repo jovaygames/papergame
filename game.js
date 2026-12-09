@@ -1,0 +1,604 @@
+const ROSTER = {
+  paper_king: { id: 'paper_king', name: 'Paper King', role: 'King', hp: 200, atk: 15, slots: 1, locked: true, desc: 'Squad leader. 4th+ consecutive hit on enemy King deals 25 self-DMG and heals enemy King +50 HP.' },
+  sword_guy: { id: 'sword_guy', name: 'Sword Guy', role: 'Human', hp: 110, atk: 35, slots: 1, desc: 'Balanced frontline bruiser.' },
+  battle_axe: { id: 'battle_axe', name: 'Battle Axe', role: 'Human', hp: 115, atk: 40, slots: 1, desc: 'Heavy melee striker.' },
+  eraser_monk: { id: 'eraser_monk', name: 'Eraser Monk', role: 'Healer', hp: 95, atk: 15, slots: 1, desc: 'Heals your Paper King +15 HP on attack.' },
+  drawn_rogue: { id: 'drawn_rogue', name: 'Drawn Rogue', role: 'Assassin', hp: 85, atk: 45, slots: 1, desc: 'High-ATK glass cannon.' },
+  vampire_lord: { id: 'vampire_lord', name: 'Vampire Lord', role: 'Monster', hp: 100, atk: 25, slots: 1, desc: 'Heals +10 HP when dealing damage.' },
+  cyber_mech: { id: 'cyber_mech', name: 'Cyber Mech', role: 'Robot', hp: 130, atk: 20, slots: 1, desc: 'Frontline soak tank.' },
+  spellbook_guy: { id: 'spellbook_guy', name: 'Spellbook Guy', role: 'Human', hp: 90, atk: 35, slots: 1, desc: 'Spells: Burn (4 rds, 5 DMG/rd), Freeze (4 rds, 0 DMG), Confusion (2/3 RPS mini-game to act).' },
+  doodle_ninja: { id: 'doodle_ninja', name: 'Doodle Ninja', role: 'Human', hp: 95, atk: 30, slots: 1, desc: 'Fast skirmisher.' },
+  giant: { id: 'giant', name: 'Giant', role: 'Human', hp: 115, atk: 40, slots: 1, desc: 'Blood Bar (0-4): +10/+15/+25/+35 DMG when spending Blood.' },
+  tv: { id: 'tv', name: 'TV', role: 'Standard', hp: 100, atk: 20, slots: 1, desc: '1-slot unit (no 50-win gate). Copies up to 2 abilities on board.' },
+  kings_army: { id: 'kings_army', name: "King's Army", role: 'Boss', hp: 350, atk: 50, slots: 4, boss: true, winsReq: 50, desc: '4-slot Boss (50 wins or Admin). Lone-boss rule applies.' },
+  bill_cipher: { id: 'bill_cipher', name: 'Bill Cipher', role: 'Admin', hp: 300, atk: 80, slots: 1, adminOnly: true, desc: 'Admin reality-warping unit.' },
+  void_king: { id: 'void_king', name: 'Void King', role: 'Admin', hp: 450, atk: 120, slots: 1, adminOnly: true, desc: 'Admin endgame monarch.' }
+};
+
+const BLOOD_TIERS = { 1: 10, 2: 15, 3: 25, 4: 35 };
+let wins = Number(localStorage.getItem('pgn_wins') || 0);
+let admin = localStorage.getItem('pgn_admin') === '1';
+let squad = ['paper_king'];
+let match = null;
+let selectedAction = null;
+
+// Online PeerJS 1v1 State
+let peer = null;
+let conn = null;
+let myRole = null; // 'host' | 'guest'
+let activeRoomCode = '';
+let confusionSession = null;
+
+function switchTab(tab) {
+  ['draft', 'battle', 'codex', 'online'].forEach((t) => {
+    document.getElementById('tab' + t[0].toUpperCase() + t.slice(1)).classList.toggle('active-tab', t === tab);
+    document.getElementById('panel' + t[0].toUpperCase() + t.slice(1)).classList.toggle('active', t === tab);
+  });
+}
+
+function usedSlots() {
+  return squad.reduce((sum, id) => sum + (ROSTER[id]?.slots || 1), 0);
+}
+
+function isUnlocked(u) {
+  if (u.adminOnly) return admin;
+  if (u.winsReq && wins < u.winsReq && !admin) return false;
+  return true;
+}
+
+function canDraft(id) {
+  const u = ROSTER[id];
+  if (!u || id === 'paper_king' || squad.includes(id) || !isUnlocked(u)) return false;
+  if (u.boss) return squad.length === 1 && squad[0] === 'paper_king' && u.slots <= 4;
+  if (squad.some((x) => ROSTER[x]?.boss)) return false;
+  return usedSlots() + (u.slots || 1) <= 5;
+}
+
+function toggleDraft(id) {
+  if (id === 'paper_king') return;
+  if (squad.includes(id)) squad = squad.filter((x) => x !== id);
+  else if (canDraft(id)) squad.push(id);
+  renderAll();
+}
+
+function resetSquad() {
+  squad = ['paper_king'];
+  renderAll();
+}
+
+function unlockAdmin() {
+  if (document.getElementById('adminInput').value.trim() === 'paperadmin') {
+    admin = true;
+    localStorage.setItem('pgn_admin', '1');
+  }
+  renderAll();
+}
+
+function addWins(n) {
+  wins = Math.min(50, wins + n);
+  localStorage.setItem('pgn_wins', String(wins));
+  renderAll();
+}
+
+function resetProgress() {
+  wins = 0;
+  admin = false;
+  localStorage.removeItem('pgn_wins');
+  localStorage.removeItem('pgn_admin');
+  renderAll();
+}
+
+function makeFighter(id, side, idx) {
+  const base = ROSTER[id];
+  return {
+    uid: `${side}_${id}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+    id,
+    name: base.name,
+    role: base.role,
+    hp: base.hp,
+    maxHp: base.hp,
+    atk: base.atk,
+    isKing: id === 'paper_king',
+    blood: 0,
+    statuses: { burn: 0, freeze: 0, confused: false }
+  };
+}
+
+function startMatch() {
+  const player = squad.map((id, i) => makeFighter(id, 'p', i));
+  const enemy = [
+    makeFighter('paper_king', 'e', 0),
+    makeFighter('sword_guy', 'e', 1),
+    makeFighter('spellbook_guy', 'e', 2)
+  ];
+  match = {
+    online: false,
+    player,
+    enemy,
+    turnSide: 'player',
+    turnIndex: 0,
+    kingStreak: 0,
+    over: false,
+    logs: []
+  };
+  selectedAction = null;
+  log('AI practice match started!');
+  switchTab('battle');
+  renderBattle();
+}
+
+function startOnlineMatch() {
+  if (!conn || !conn.open) {
+    alert('Create or join a 4-character room in Online Room first!');
+    switchTab('online');
+    return;
+  }
+  const player = squad.map((id, i) => makeFighter(id, myRole || 'p', i));
+  match = {
+    online: true,
+    player,
+    enemy: [],
+    turnSide: myRole === 'host' ? 'player' : 'enemy',
+    turnIndex: 0,
+    kingStreak: 0,
+    over: false,
+    logs: []
+  };
+  selectedAction = null;
+  log('Online 1v1 match started! Syncing HP with opponent...');
+  switchTab('battle');
+  sendBattleSync(true);
+  renderBattle();
+}
+
+function log(msg) {
+  if (!match) return;
+  match.logs.unshift(msg);
+  renderBattle();
+}
+
+function getActiveFighter() {
+  if (!match) return null;
+  const list = match.turnSide === 'player' ? match.player : match.enemy;
+  return list[match.turnIndex] || null;
+}
+
+function selectAction(mode) {
+  selectedAction = mode;
+  renderBattle();
+}
+
+function handlePlayerAction(targetUid) {
+  if (!match || match.over || match.turnSide !== 'player') return;
+  const attacker = getActiveFighter();
+  if (!attacker || attacker.hp <= 0) return;
+
+  if (attacker.statuses.freeze > 0) {
+    attacker.statuses.freeze -= 1;
+    log(`${attacker.name} is Frozen and deals 0 DMG (${attacker.statuses.freeze} rounds left).`);
+    selectedAction = null;
+    sendBattleSync(true);
+    nextTurn();
+    return;
+  }
+
+  const execute = () => performAttack(targetUid, selectedAction);
+
+  if (attacker.statuses.confused) {
+    startConfusionMiniGame(attacker, execute, () => {
+      selectedAction = null;
+      sendBattleSync(true);
+      nextTurn();
+    });
+    return;
+  }
+
+  execute();
+}
+
+function performAttack(targetUid, mode) {
+  if (!match || match.over || match.turnSide !== 'player') return;
+  const attacker = getActiveFighter();
+  const target = match.enemy.find((f) => f.uid === targetUid && f.hp > 0);
+  if (!attacker || attacker.hp <= 0 || !target) return;
+
+  if (mode === 'burn' || mode === 'freeze' || mode === 'confusion') {
+    target.statuses = target.statuses || { burn: 0, freeze: 0, confused: false };
+    if (mode === 'burn') {
+      target.statuses.burn = 4;
+      log(`${attacker.name} cast Burn on ${target.name} (4 rounds, 5 DMG/round)!`);
+    } else if (mode === 'freeze') {
+      target.statuses.freeze = 4;
+      log(`${attacker.name} cast Freeze on ${target.name} (4 rounds, 0 DMG)!`);
+    } else if (mode === 'confusion') {
+      target.statuses.confused = true;
+      log(`${attacker.name} cast Confusion on ${target.name} (mini-game required to act)!`);
+    }
+    selectedAction = null;
+    checkOutcomeOrAdvance();
+    return;
+  }
+
+  let dmg = attacker.atk;
+  if (attacker.id === 'giant') {
+    if (mode === 'blood' && attacker.blood > 0) {
+      const bonus = BLOOD_TIERS[Math.min(4, attacker.blood)] || 0;
+      dmg += bonus;
+      log(`${attacker.name} spent ${attacker.blood} Blood for +${bonus} DMG!`);
+      attacker.blood = 0;
+    } else {
+      attacker.blood = Math.min(4, attacker.blood + 1);
+    }
+  }
+
+  target.hp = Math.max(0, target.hp - dmg);
+  log(`${attacker.name} hit ${target.name} for ${dmg} DMG.`);
+
+  if (target.isKing) {
+    match.kingStreak += 1;
+    if (match.kingStreak >= 4) {
+      target.hp = Math.min(target.maxHp, target.hp + 50);
+      const myKing = match.player.find((f) => f.isKing && f.hp > 0);
+      if (myKing) myKing.hp = Math.max(0, myKing.hp - 25);
+      log('4th+ consecutive hit on enemy King! Enemy King +50 HP, your King -25 HP.');
+    }
+  } else {
+    match.kingStreak = 0;
+  }
+
+  if (attacker.id === 'vampire_lord' && dmg > 0) {
+    attacker.hp = Math.min(attacker.maxHp, attacker.hp + 10);
+    log('Vampire Lord siphoned +10 HP.');
+  }
+  if (attacker.id === 'eraser_monk') {
+    const myKing = match.player.find((f) => f.isKing && f.hp > 0);
+    if (myKing) {
+      myKing.hp = Math.min(myKing.maxHp, myKing.hp + 15);
+      log('Eraser Monk healed Paper King +15 HP.');
+    }
+  }
+
+  selectedAction = null;
+  checkOutcomeOrAdvance();
+}
+
+function tickBurnForSide(list) {
+  list.forEach((u) => {
+    if (u.hp > 0 && u.statuses && u.statuses.burn > 0) {
+      u.hp = Math.max(0, u.hp - 5);
+      u.statuses.burn -= 1;
+      log(`${u.name} took 5 Burn damage (${u.statuses.burn} rounds left).`);
+    }
+  });
+               }
+              function checkOutcomeOrAdvance() {
+  const myKing = match.player.find((f) => f.isKing);
+  if (myKing && myKing.hp <= 0) {
+    document.getElementById('koModal').classList.add('open');
+    sendBattleSync(false);
+    renderBattle();
+    return;
+  }
+  const enemyKing = match.enemy.find((f) => f.isKing);
+  const enemiesAlive = match.enemy.some((f) => f.hp > 0);
+  if (match.enemy.length > 0 && ((enemyKing && enemyKing.hp <= 0) || !enemiesAlive)) {
+    addWins(1);
+    endMatch(true);
+    return;
+  }
+
+  nextTurn();
+}
+
+function continueMatch() {
+  const myKing = match.player.find((f) => f.isKing);
+  if (myKing) myKing.hp = 100;
+  match.kingStreak = 0;
+  document.getElementById('koModal').classList.remove('open');
+  log('Paper King continued with 100 HP!');
+  nextTurn();
+}
+
+function endMatch(won) {
+  match.over = true;
+  document.getElementById('koModal').classList.remove('open');
+  log(won ? 'Victory! +1 Win recorded.' : 'Defeat. Match ended.');
+  sendBattleSync(false);
+  renderAll();
+}
+
+function nextTurn() {
+  const sideList = match.turnSide === 'player' ? match.player : match.enemy;
+  for (let i = match.turnIndex + 1; i < sideList.length; i++) {
+    if (sideList[i].hp > 0) {
+      match.turnIndex = i;
+      sendBattleSync(false);
+      renderBattle();
+      return;
+    }
+  }
+  match.turnSide = match.turnSide === 'player' ? 'enemy' : 'player';
+  match.turnIndex = 0;
+  const nextList = match.turnSide === 'player' ? match.player : match.enemy;
+  tickBurnForSide(nextList);
+
+  const firstAlive = nextList.findIndex((f) => f.hp > 0);
+  if (firstAlive === -1) {
+    checkOutcomeOrAdvance();
+    return;
+  }
+  match.turnIndex = firstAlive;
+  sendBattleSync(true);
+  renderBattle();
+
+  if (!match.online && match.turnSide === 'enemy' && !match.over) {
+    setTimeout(runEnemyStep, 350);
+  }
+}
+
+function runEnemyStep() {
+  if (!match || match.over || match.turnSide !== 'enemy') return;
+  const attacker = getActiveFighter();
+  const aliveTargets = match.player.filter((f) => f.hp > 0);
+  if (attacker && attacker.hp > 0 && aliveTargets.length) {
+    if (attacker.statuses.freeze > 0) {
+      attacker.statuses.freeze -= 1;
+      log(`Enemy ${attacker.name} is Frozen and deals 0 DMG.`);
+    } else {
+      const target = aliveTargets[Math.floor(Math.random() * aliveTargets.length)];
+      target.hp = Math.max(0, target.hp - attacker.atk);
+      log(`Enemy ${attacker.name} attacked ${target.name} for ${attacker.atk} DMG.`);
+    }
+  }
+  checkOutcomeOrAdvance();
+}
+
+// Confusion 2/3 Rock-Paper-Scissors Mini-Game
+function startConfusionMiniGame(unit, onWin, onLose) {
+  confusionSession = { unit, round: 1, wins: 0, losses: 0, onWin, onLose };
+  document.getElementById('confusionTitle').textContent = `${unit.name} is Confused!`;
+  document.getElementById('confusionScore').textContent = 'Round 1 of 3 • Wins: 0 | Losses: 0';
+  document.getElementById('confusionRoundLog').textContent = 'Win 2 out of 3 rounds to act!';
+  document.getElementById('confusionMiniModal').classList.add('open');
+}
+
+function pickConfusionMove(playerMove) {
+  if (!confusionSession) return;
+  const moves = ['Rock', 'Paper', 'Scissors'];
+  const aiMove = moves[Math.floor(Math.random() * moves.length)];
+  let outcome = 'tie';
+  if (
+    (playerMove === 'Rock' && aiMove === 'Scissors') ||
+    (playerMove === 'Paper' && aiMove === 'Rock') ||
+    (playerMove === 'Scissors' && aiMove === 'Paper')
+  ) outcome = 'win';
+  else if (playerMove !== aiMove) outcome = 'lose';
+
+  if (outcome === 'win') confusionSession.wins += 1;
+  if (outcome === 'lose') confusionSession.losses += 1;
+
+  document.getElementById('confusionRoundLog').textContent =
+    `You chose ${playerMove} vs. Mind-Fog ${aiMove} → ${outcome.toUpperCase()}.`;
+
+  if (confusionSession.wins >= 2 || confusionSession.losses >= 2 || confusionSession.round >= 3) {
+    const won = confusionSession.wins > confusionSession.losses;
+    const { unit, onWin, onLose } = confusionSession;
+    unit.statuses.confused = false;
+    confusionSession = null;
+    document.getElementById('confusionMiniModal').classList.remove('open');
+    if (won) {
+      log(`${unit.name} won the Confusion mini-game and acts!`);
+      if (onWin) onWin();
+    } else {
+      log(`${unit.name} lost the Confusion mini-game and wasted their turn!`);
+      if (onLose) onLose();
+    }
+    return;
+  }
+
+  confusionSession.round += 1;
+  document.getElementById('confusionScore').textContent =
+    `Round ${confusionSession.round} of 3 • Wins: ${confusionSession.wins} | Losses: ${confusionSession.losses}`;
+}
+
+// PeerJS Online 1v1 Room + Live HP + Chat
+function setupConnectionHandlers(connection) {
+  conn = connection;
+  conn.on('open', () => {
+    document.getElementById('roomPill').textContent = `Room: ${activeRoomCode} (Connected!)`;
+    appendChatLine('System', 'Connected! Live HP and room chat are active.');
+    if (match && match.online) sendBattleSync(false);
+  });
+  conn.on('data', (data) => {
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'chat_msg') {
+      appendChatLine(data.sender || 'Friend', data.text);
+    } else if (data.type === 'battle_sync') {
+      applyRemoteBattleSync(data);
+    }
+  });
+  conn.on('close', () => {
+    document.getElementById('roomPill').textContent = `Room: ${activeRoomCode} (Disconnected)`;
+    appendChatLine('System', 'Opponent disconnected.');
+  });
+}
+
+function createOnlineRoom() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  activeRoomCode = code;
+  myRole = 'host';
+  document.getElementById('roomInput').value = code;
+  document.getElementById('roomPill').textContent = `Room: ${code} (Waiting...)`;
+  if (peer) peer.destroy();
+  peer = new Peer('pgn-room-' + code);
+  peer.on('open', () => appendChatLine('System', `Room ${code} created! Share code ${code} with your friend.`));
+  peer.on('connection', (incoming) => setupConnectionHandlers(incoming));
+}
+
+function joinOnlineRoom() {
+  const code = document.getElementById('roomInput').value.trim().toUpperCase();
+  if (code.length !== 4) return;
+  activeRoomCode = code;
+  myRole = 'guest';
+  document.getElementById('roomPill').textContent = `Room: ${code} (Joining...)`;
+  if (peer) peer.destroy();
+  peer = new Peer();
+  peer.on('open', () => setupConnectionHandlers(peer.connect('pgn-room-' + code)));
+}
+
+function sendOnlineChat() {
+  const input = document.getElementById('chatInput');
+  const text = input.value.trim();
+  if (!text) return;
+  appendChatLine('You', text);
+  if (conn && conn.open) conn.send({ type: 'chat_msg', sender: 'Friend', text });
+  input.value = '';
+}
+
+function appendChatLine(sender, text) {
+  const box = document.getElementById('chatBox');
+  if (!box) return;
+  box.innerHTML += `<div><strong>${sender}:</strong> ${text}</div>`;
+  box.scrollTop = box.scrollHeight;
+}
+
+function sendBattleSync(passTurnToOpponent) {
+  if (!conn || !conn.open || !match || !match.online) return;
+  conn.send({
+    type: 'battle_sync',
+    mySquad: match.player.map((u) => ({ ...u })),
+    updatedOpponent: match.enemy.map((u) => ({ ...u })),
+    passTurn: Boolean(passTurnToOpponent),
+    latestLog: match.logs[0] || ''
+  });
+}
+
+function applyRemoteBattleSync(data) {
+  if (!match) {
+    const player = squad.map((id, i) => makeFighter(id, myRole || 'p', i));
+    match = { online: true, player, enemy: [], turnSide: 'player', turnIndex: 0, kingStreak: 0, over: false, logs: [] };
+    switchTab('battle');
+  }
+  if (Array.isArray(data.mySquad)) {
+    match.enemy = data.mySquad.map((u) => ({ ...u }));
+  }
+  if (Array.isArray(data.updatedOpponent) && data.updatedOpponent.length > 0) {
+    match.player = data.updatedOpponent.map((u) => ({ ...u }));
+  }
+  if (data.passTurn) {
+    match.turnSide = 'player';
+    const firstAlive = match.player.findIndex((f) => f.hp > 0);
+    match.turnIndex = firstAlive === -1 ? 0 : firstAlive;
+  }
+  if (data.latestLog && match.logs[0] !== data.latestLog) {
+    match.logs.unshift(data.latestLog);
+  }
+  renderBattle();
+}
+
+function copyDiscordLink() {
+  const link = document.getElementById('discordInput').value.trim();
+  if (link && navigator.clipboard) navigator.clipboard.writeText(link);
+}
+
+function renderBattle() {
+  if (!match) return;
+  const active = getActiveFighter();
+  document.getElementById('turnTitle').textContent = match.over
+    ? 'Match Finished'
+    : `${match.turnSide === 'player' ? 'Your' : 'Opponent'} Turn`;
+  document.getElementById('turnStatus').textContent = active
+    ? `Active: ${active.name} (${active.hp}/${active.maxHp} HP | ${active.atk} ATK)`
+    : 'Waiting for opponent squad...';
+
+  const drawSide = (list, elId, isEnemy) => {
+    document.getElementById(elId).innerHTML = list.map((f) => {
+      const pct = Math.max(0, Math.min(100, Math.round((f.hp / f.maxHp) * 100)));
+      const isAct = active && active.uid === f.uid && f.hp > 0;
+      const tags = [];
+      if (f.statuses?.burn > 0) tags.push(`<span class="tag burn">Burn ${f.statuses.burn}r</span>`);
+      if (f.statuses?.freeze > 0) tags.push(`<span class="tag freeze">Freeze ${f.statuses.freeze}r</span>`);
+      if (f.statuses?.confused) tags.push(`<span class="tag confused">Confused</span>`);
+      return `
+        <div class="fighter-card ${f.hp <= 0 ? 'ko' : ''} ${isAct ? 'active' : ''}">
+          <div><strong>${f.name}</strong> <span class="muted">(${f.role})</span></div>
+          <div class="hp-bar"><div class="hp-fill ${isEnemy ? 'enemy' : ''}" style="width:${pct}%"></div></div>
+          <div class="muted">HP ${f.hp}/${f.maxHp} • ATK ${f.atk}${f.id === 'giant' ? ` • Blood ${f.blood}/4` : ''}</div>
+          <div class="status-row">${tags.join('')}</div>
+        </div>
+      `;
+    }).join('');
+  };
+
+  drawSide(match.player, 'playerTeam', false);
+  drawSide(match.enemy, 'enemyTeam', true);
+
+  const actionRow = document.getElementById('actionRow');
+  const targetRow = document.getElementById('targetRow');
+  targetRow.innerHTML = '';
+
+  if (!match.over && match.turnSide === 'player' && active && active.hp > 0) {
+    let btns = `<button class="btn-green" onclick="selectAction('atk')">Attack</button>`;
+    if (active.id === 'giant' && active.blood > 0) {
+      btns += `<button class="btn-purple" onclick="selectAction('blood')">Blood Strike (+${BLOOD_TIERS[Math.min(4, active.blood)]})</button>`;
+    }
+    if (active.id === 'spellbook_guy') {
+      btns += `
+        <button class="btn-red" onclick="selectAction('burn')">Burn (4r)</button>
+        <button class="btn-small" onclick="selectAction('freeze')">Freeze (4r)</button>
+        <button class="btn-purple" onclick="selectAction('confusion')">Confusion</button>
+      `;
+    }
+    btns += `<button class="btn-small" onclick="nextTurn()">Pass Turn</button>`;
+    actionRow.innerHTML = btns;
+
+    if (selectedAction) {
+      targetRow.innerHTML = match.enemy.filter((e) => e.hp > 0).map((e) =>
+        `<button class="btn-small btn-red" onclick="handlePlayerAction('${e.uid}')">Target ${e.name} (${e.hp} HP)</button>`
+      ).join('');
+    }
+  } else {
+    actionRow.innerHTML = '<span class="muted">Waiting for opponent turn...</span>';
+  }
+
+  document.getElementById('battleLog').innerHTML = match.logs.map((l) => `<div>• ${l}</div>`).join('');
+}
+
+function renderAll() {
+  document.getElementById('winsPill').textContent = `Wins: ${wins} / 50`;
+  document.getElementById('adminPill').textContent = `Admin: ${admin ? 'Unlocked' : 'Locked'}`;
+  document.getElementById('slotsPill').textContent = `Slots: ${usedSlots()} / 5`;
+
+  document.getElementById('selectedLineup').innerHTML = squad.map((id) =>
+    `<span class="pill">${ROSTER[id].name} (${ROSTER[id].slots} slot${ROSTER[id].slots > 1 ? 's' : ''})</span>`
+  ).join('');
+
+  document.getElementById('draftGrid').innerHTML = Object.values(ROSTER)
+    .filter((u) => u.id !== 'paper_king')
+    .map((u) => {
+      const inSquad = squad.includes(u.id);
+      const allowed = inSquad || canDraft(u.id);
+      return `
+        <div class="unit-card">
+          <div><strong>${u.name}</strong> <span class="muted">[${u.role}]</span></div>
+          <div class="muted">HP ${u.hp} | ATK ${u.atk} | ${u.slots} slot${u.slots > 1 ? 's' : ''}</div>
+          <div class="muted" style="margin:6px 0;">${u.desc}</div>
+          <button ${!allowed ? 'disabled' : ''} onclick="toggleDraft('${u.id}')">
+            ${inSquad ? 'Remove' : isUnlocked(u) ? (allowed ? 'Add' : 'Slots Full') : 'Locked'}
+          </button>
+        </div>
+      `;
+    }).join('');
+
+  document.getElementById('codexGrid').innerHTML = Object.values(ROSTER).map((u) => `
+    <div class="unit-card">
+      <div><strong>${u.name}</strong> <span class="muted">[${u.role}]</span></div>
+      <div class="muted">HP ${u.hp} | ATK ${u.atk} | Slots ${u.slots}</div>
+      <div class="muted" style="margin-top:6px;">${u.desc}</div>
+    </div>
+  `).join('');
+}
+
+renderAll();

@@ -313,8 +313,9 @@ function tickBurnForSide(list) {
       log(`${u.name} took 5 Burn damage (${u.statuses.burn} rounds left).`);
     }
   });
-       }
-  function checkOutcomeOrAdvance() {
+}
+
+function checkOutcomeOrAdvance() {
   const myKing = match.player.find((f) => f.isKing);
   if (myKing && myKing.hp <= 0) {
     document.getElementById('koModal').classList.add('open');
@@ -344,6 +345,9 @@ function continueMatch() {
 
 function endMatch(won) {
   match.over = true;
+  if (!match.online && typeof recordPaperAiOutcome === 'function') {
+    recordPaperAiOutcome(match.player, !won);
+  }
   document.getElementById('koModal').classList.remove('open');
   log(won ? 'Victory! +1 Win recorded.' : 'Defeat. Match ended.');
   sendBattleSync(false);
@@ -381,19 +385,57 @@ function nextTurn() {
 
 function runEnemyStep() {
   if (!match || match.over || match.turnSide !== 'enemy') return;
-  const attacker = getActiveFighter();
+
+  const aliveEnemies = match.enemy
+    .map((f, idx) => ({ fighter: f, idx }))
+    .filter((entry) => entry.fighter.hp > 0);
   const aliveTargets = match.player.filter((f) => f.hp > 0);
-  if (attacker && attacker.hp > 0 && aliveTargets.length) {
-    if (attacker.statuses.freeze > 0) {
-      attacker.statuses.freeze -= 1;
-      log(`Enemy ${attacker.name} is Frozen and deals 0 DMG.`);
-    } else {
-      const target = aliveTargets[Math.floor(Math.random() * aliveTargets.length)];
-      target.hp = Math.max(0, target.hp - attacker.atk);
-      log(`Enemy ${attacker.name} attacked ${target.name} for ${attacker.atk} DMG.`);
-    }
+
+  if (!aliveEnemies.length || !aliveTargets.length) {
+    checkOutcomeOrAdvance();
+    return;
   }
-  checkOutcomeOrAdvance();
+
+  const chosen = typeof choosePaperAiAttacker === 'function'
+    ? choosePaperAiAttacker(aliveEnemies)
+    : aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
+
+  if (!chosen) {
+    checkOutcomeOrAdvance();
+    return;
+  }
+
+  match.turnIndex = chosen.idx;
+  const attacker = chosen.fighter;
+  renderBattle();
+
+  if (attacker.statuses.freeze > 0) {
+    attacker.statuses.freeze -= 1;
+    log(`Enemy ${attacker.name} is Frozen and deals 0 DMG (${attacker.statuses.freeze} rounds left).`);
+    setTimeout(() => checkOutcomeOrAdvance(), 350);
+    return;
+  }
+
+  if (attacker.statuses.confused) {
+    attacker.statuses.confused = false;
+    if (Math.random() < 0.5) {
+      log(`Enemy ${attacker.name} is Confused and wasted their turn!`);
+      setTimeout(() => checkOutcomeOrAdvance(), 350);
+      return;
+    }
+    log(`Enemy ${attacker.name} pushed through Confusion!`);
+  }
+
+  const target = typeof choosePaperAiTarget === 'function'
+    ? choosePaperAiTarget(attacker, aliveTargets)
+    : aliveTargets[Math.floor(Math.random() * aliveTargets.length)];
+
+  if (target) {
+    target.hp = Math.max(0, target.hp - attacker.atk);
+    log(`Enemy ${attacker.name} attacked ${target.name} for ${attacker.atk} DMG.`);
+  }
+
+  setTimeout(() => checkOutcomeOrAdvance(), 350);
 }
 
 // Confusion 2/3 Rock-Paper-Scissors Mini-Game
@@ -555,6 +597,15 @@ function renderBattle() {
     ? 'Match Finished'
     : `${match.turnSide === 'player' ? 'Your' : 'Opponent'} Turn`;
   document.getElementById('turnStatus').textContent = active
+ function renderBattle() {
+  if (!match) return;
+  const active = getActiveFighter();
+  const canInteractEnemy = !match.over && match.turnSide === 'player' && active && active.hp > 0;
+
+  document.getElementById('turnTitle').textContent = match.over
+    ? 'Match Finished'
+    : `${match.turnSide === 'player' ? 'Your' : 'Opponent'} Turn`;
+  document.getElementById('turnStatus').textContent = active
     ? `Active: ${active.name} (${active.hp}/${active.maxHp} HP | ${active.atk} ATK)`
     : 'Waiting for opponent squad...';
 
@@ -578,11 +629,13 @@ function renderBattle() {
       if (f.statuses?.burn > 0) tags.push(`<span class="tag burn">Burn ${f.statuses.burn}r</span>`);
       if (f.statuses?.freeze > 0) tags.push(`<span class="tag freeze">Freeze ${f.statuses.freeze}r</span>`);
       if (f.statuses?.confused) tags.push(`<span class="tag confused">Confused</span>`);
+      if (f.id === 'giant') tags.push(`<span class="tag">Blood ${f.blood || 0}/4</span>`);
+
       return `
-        <div class="fighter-card ${f.hp <= 0 ? 'ko' : ''} ${isAct ? 'active' : ''}" ${cardStyle} ${cardClick}>
-          <div><strong>${f.name}</strong> <span class="muted">(${f.role})</span></div>
+        <div class="fighter-card ${isAct ? 'active' : ''} ${f.hp <= 0 ? 'ko' : ''}" ${cardStyle} ${cardClick}>
+          <div><strong>${f.name}</strong> <span class="muted">[${f.role}]</span></div>
           <div class="hp-bar"><div class="hp-fill ${isEnemy ? 'enemy' : ''}" style="width:${pct}%"></div></div>
-          <div class="muted">HP ${f.hp}/${f.maxHp} • ATK ${f.atk}${f.id === 'giant' ? ` • Blood ${f.blood}/4` : ''}</div>
+          <div class="muted">${f.hp} / ${f.maxHp} HP • ${f.atk} ATK</div>
           <div class="status-row">${tags.join('')}</div>
         </div>
       `;
@@ -594,33 +647,35 @@ function renderBattle() {
 
   const actionRow = document.getElementById('actionRow');
   const targetRow = document.getElementById('targetRow');
-  targetRow.innerHTML = '';
-
-  if (canInteractEnemy) {
-    let btns = `<button class="btn-green" onclick="selectAction('atk')">Attack</button>`;
-    if (active.id === 'giant' && active.blood > 0) {
-      btns += `<button class="btn-purple" onclick="selectAction('blood')">Blood Strike (+${BLOOD_TIERS[Math.min(4, active.blood)]})</button>`;
-    }
-    if (active.id === 'spellbook_guy') {
-      btns += `
-        <button class="btn-red" onclick="selectAction('burn')">Burn (4r)</button>
-        <button class="btn-small" onclick="selectAction('freeze')">Freeze (4r)</button>
-        <button class="btn-purple" onclick="selectAction('confusion')">Confusion</button>
-      `;
-    }
-    btns += `<button class="btn-small" onclick="nextTurn()">Pass Turn</button>`;
-    actionRow.innerHTML = btns;
-
-    if (selectedAction) {
-      targetRow.innerHTML = match.enemy.filter((e) => e.hp > 0).map((e) =>
-        `<button class="btn-small btn-red" onclick="handlePlayerAction('${e.uid}')">Target ${e.name} (${e.hp} HP)</button>`
-      ).join('');
-    }
+  if (!canInteractEnemy) {
+    actionRow.innerHTML = '';
+    targetRow.innerHTML = '';
   } else {
-    actionRow.innerHTML = '<span class="muted">Waiting for opponent turn...</span>';
+    const buttons = [
+      `<button class="btn-small ${selectedAction === 'atk' ? 'active-tab' : ''}" onclick="selectAction('atk')">Attack (${active.atk})</button>`
+    ];
+    if (active.id === 'spellbook_guy') {
+      buttons.push(
+        `<button class="btn-small ${selectedAction === 'burn' ? 'active-tab' : ''}" onclick="selectAction('burn')">Burn Spell</button>`,
+        `<button class="btn-small ${selectedAction === 'freeze' ? 'active-tab' : ''}" onclick="selectAction('freeze')">Freeze Spell</button>`,
+        `<button class="btn-small ${selectedAction === 'confusion' ? 'active-tab' : ''}" onclick="selectAction('confusion')">Confusion Spell</button>`
+      );
+    }
+    if (active.id === 'giant' && active.blood > 0) {
+      const bonus = BLOOD_TIERS[Math.min(4, active.blood)] || 0;
+      buttons.push(
+        `<button class="btn-small btn-red ${selectedAction === 'blood' ? 'active-tab' : ''}" onclick="selectAction('blood')">Spend ${active.blood} Blood (+${bonus} DMG)</button>`
+      );
+    }
+    actionRow.innerHTML = buttons.join('');
+
+    const aliveEnemies = match.enemy.filter((f) => f.hp > 0);
+    targetRow.innerHTML = aliveEnemies
+      .map((f) => `<button class="btn-small" onclick="onEnemyCardClick('${f.uid}')">Target: ${f.name} (${f.hp} HP)</button>`)
+      .join('');
   }
 
-  document.getElementById('battleLog').innerHTML = match.logs.map((l) => `<div>• ${l}</div>`).join('');
+  document.getElementById('battleLog').innerHTML = match.logs.map((entry) => `<div>• ${entry}</div>`).join('');
 }
 
 function renderAll() {
@@ -628,26 +683,33 @@ function renderAll() {
   document.getElementById('adminPill').textContent = `Admin: ${admin ? 'Unlocked' : 'Locked'}`;
   document.getElementById('slotsPill').textContent = `Slots: ${usedSlots()} / 5`;
 
-  document.getElementById('selectedLineup').innerHTML = squad.map((id) =>
-    `<span class="pill">${ROSTER[id].name} (${ROSTER[id].slots} slot${ROSTER[id].slots > 1 ? 's' : ''})</span>`
-  ).join('');
+  document.getElementById('selectedLineup').textContent = squad
+    .map((id) => ROSTER[id]?.name || id)
+    .join(', ');
 
-  document.getElementById('draftGrid').innerHTML = Object.values(ROSTER)
-    .filter((u) => u.id !== 'paper_king')
-    .map((u) => {
-      const inSquad = squad.includes(u.id);
-      const allowed = inSquad || canDraft(u.id);
-      return `
-        <div class="unit-card">
-          <div><strong>${u.name}</strong> <span class="muted">[${u.role}]</span></div>
-          <div class="muted">HP ${u.hp} | ATK ${u.atk} | ${u.slots} slot${u.slots > 1 ? 's' : ''}</div>
-          <div class="muted" style="margin:6px 0;">${u.desc}</div>
-          <button ${!allowed ? 'disabled' : ''} onclick="toggleDraft('${u.id}')">
-            ${inSquad ? 'Remove' : isUnlocked(u) ? (allowed ? 'Add' : 'Slots Full') : 'Locked'}
-          </button>
-        </div>
-      `;
-    }).join('');
+  document.getElementById('draftGrid').innerHTML = Object.values(ROSTER).map((u) => {
+    const inSquad = squad.includes(u.id);
+    const unlocked = isUnlocked(u);
+    const allowed = inSquad || canDraft(u.id);
+    const label = u.id === 'paper_king'
+      ? 'Leader'
+      : inSquad
+      ? 'Remove'
+      : !unlocked
+      ? (u.adminOnly ? 'Admin Only' : `${u.winsReq} Wins`)
+      : allowed
+      ? 'Add'
+      : 'Slots Full';
+
+    return `
+      <div class="unit-card">
+        <div><strong>${u.name}</strong> <span class="muted">[${u.role}]</span></div>
+        <div class="muted">HP ${u.hp} | ATK ${u.atk} | ${u.slots} slot${u.slots > 1 ? 's' : ''}</div>
+        <div class="muted" style="margin:6px 0;">${u.desc}</div>
+        <button ${!allowed || u.id === 'paper_king' ? 'disabled' : ''} onclick="toggleDraft('${u.id}')">${label}</button>
+      </div>
+    `;
+  }).join('');
 
   document.getElementById('codexGrid').innerHTML = Object.values(ROSTER).map((u) => `
     <div class="unit-card">
@@ -659,4 +721,4 @@ function renderAll() {
 }
 
 renderAll();
-      
+                                                       

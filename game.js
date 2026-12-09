@@ -194,6 +194,15 @@ function selectAction(mode) {
   renderBattle();
 }
 
+function selectAttackerByUid(uid) {
+  if (!match || match.over || match.turnSide !== 'player') return;
+  const idx = match.player.findIndex((f) => f.uid === uid && f.hp > 0);
+  if (idx === -1) return;
+  match.turnIndex = idx;
+  selectedAction = null;
+  renderBattle();
+}
+
 function onEnemyCardClick(targetUid) {
   if (!match || match.over || match.turnSide !== 'player') return;
   const mode = selectedAction || 'atk';
@@ -304,8 +313,8 @@ function tickBurnForSide(list) {
       log(`${u.name} took 5 Burn damage (${u.statuses.burn} rounds left).`);
     }
   });
-  }
-        function checkOutcomeOrAdvance() {
+       }
+  function checkOutcomeOrAdvance() {
   const myKing = match.player.find((f) => f.isKing);
   if (myKing && myKing.hp <= 0) {
     document.getElementById('koModal').classList.add('open');
@@ -554,12 +563,23 @@ function renderBattle() {
       const pct = Math.max(0, Math.min(100, Math.round((f.hp / f.maxHp) * 100)));
       const isAct = active && active.uid === f.uid && f.hp > 0;
       const clickableEnemy = isEnemy && canInteractEnemy && f.hp > 0;
+      const clickablePlayer = !isEnemy && canInteractEnemy && f.hp > 0;
+      const cardStyle = clickableEnemy
+        ? `style="cursor:pointer;outline:${selectedAction ? '2px dashed #e57373' : 'none'};"`
+        : clickablePlayer
+        ? `style="cursor:pointer;outline:${isAct ? '2px solid #81c784' : 'none'};"`
+        : '';
+      const cardClick = clickableEnemy
+        ? `onclick="onEnemyCardClick('${f.uid}')"`
+        : clickablePlayer
+        ? `onclick="selectAttackerByUid('${f.uid}')"`
+        : '';
       const tags = [];
       if (f.statuses?.burn > 0) tags.push(`<span class="tag burn">Burn ${f.statuses.burn}r</span>`);
       if (f.statuses?.freeze > 0) tags.push(`<span class="tag freeze">Freeze ${f.statuses.freeze}r</span>`);
       if (f.statuses?.confused) tags.push(`<span class="tag confused">Confused</span>`);
       return `
-        <div class="fighter-card ${f.hp <= 0 ? 'ko' : ''} ${isAct ? 'active' : ''}" ${clickableEnemy ? `style="cursor:pointer;outline:${selectedAction ? '2px dashed #e57373' : 'none'};" onclick="onEnemyCardClick('${f.uid}')"` : ''}>
+        <div class="fighter-card ${f.hp <= 0 ? 'ko' : ''} ${isAct ? 'active' : ''}" ${cardStyle} ${cardClick}>
           <div><strong>${f.name}</strong> <span class="muted">(${f.role})</span></div>
           <div class="hp-bar"><div class="hp-fill ${isEnemy ? 'enemy' : ''}" style="width:${pct}%"></div></div>
           <div class="muted">HP ${f.hp}/${f.maxHp} • ATK ${f.atk}${f.id === 'giant' ? ` • Blood ${f.blood}/4` : ''}</div>

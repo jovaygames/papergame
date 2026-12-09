@@ -381,7 +381,91 @@ function nextTurn() {
   if (!match.online && match.turnSide === 'enemy' && !match.over) {
     setTimeout(runEnemyStep, 350);
   }
+
 }
+function runEnemyStep() {
+  if (!match || match.over || match.turnSide !== 'enemy' || match.online) return;
+  const attacker = match.enemy[match.turnIndex];
+  if (!attacker || attacker.hp <= 0) {
+    nextTurn();
+    return;
+  }
+
+  assignCopiedAbilities(attacker);
+  attacker.statuses = attacker.statuses || { burn: 0, freeze: 0, confused: false };
+
+  if (attacker.statuses.freeze > 0) {
+    attacker.statuses.freeze -= 1;
+    log(`${attacker.name} is Frozen and cannot act (${attacker.statuses.freeze} rounds left).`);
+    nextTurn();
+    return;
+  }
+
+  if (attacker.statuses.confused) {
+    const rpsChoices = ['rock', 'paper', 'scissors'];
+    const playerChoice = typeof window.prompt === 'function'
+      ? (window.prompt('Enemy is Confused! Pick Rock, Paper, or Scissors to disrupt its attack:', 'rock') || 'rock').toLowerCase().trim()
+      : 'rock';
+    const enemyChoice = rpsChoices[Math.floor(Math.random() * rpsChoices.length)];
+    const wins =
+      (playerChoice === 'rock' && enemyChoice === 'scissors') ||
+      (playerChoice === 'paper' && enemyChoice === 'rock') ||
+      (playerChoice === 'scissors' && enemyChoice === 'paper');
+
+    attacker.statuses.confused = false;
+    if (wins) {
+      log(`Confusion RPS: You (${playerChoice}) beat ${attacker.name} (${enemyChoice})! ${attacker.name} missed its turn.`);
+      nextTurn();
+      return;
+    }
+    log(`Confusion RPS: ${attacker.name} (${enemyChoice}) beat you (${playerChoice})! ${attacker.name} attacks.`);
+  }
+
+  const alivePlayers = match.player.filter((f) => f.hp > 0);
+  if (!alivePlayers.length) {
+    checkOutcomeOrAdvance();
+    return;
+  }
+
+  const chosenAttacker =
+    typeof window.choosePaperAiAttacker === 'function'
+      ? window.choosePaperAiAttacker(match, attacker)
+      : attacker;
+  const activeEnemy = chosenAttacker && chosenAttacker.hp > 0 ? chosenAttacker : attacker;
+
+  const target =
+    typeof window.choosePaperAiTarget === 'function'
+      ? window.choosePaperAiTarget(match, activeEnemy, alivePlayers)
+      : alivePlayers[0];
+
+  const chosenTarget = target && target.hp > 0 ? target : alivePlayers[0];
+  let dmg = activeEnemy.atk;
+  if (activeEnemy.id === 'giant') {
+    activeEnemy.blood = Math.min(4, (activeEnemy.blood || 0) + 1);
+  }
+
+  chosenTarget.hp = Math.max(0, chosenTarget.hp - dmg);
+  log(`Enemy ${activeEnemy.name} hit ${chosenTarget.name} for ${dmg} DMG.`);
+
+  if (activeEnemy.id === 'vampire_lord' && dmg > 0) {
+    activeEnemy.hp = Math.min(activeEnemy.maxHp, activeEnemy.hp + 10);
+    log(`Enemy ${activeEnemy.name} siphoned +10 HP.`);
+  }
+  if (activeEnemy.id === 'eraser_monk') {
+    const eKing = match.enemy.find((f) => f.isKing && f.hp > 0);
+    if (eKing) {
+      eKing.hp = Math.min(eKing.maxHp, eKing.hp + 15);
+      log(`Enemy ${activeEnemy.name} healed ${eKing.name} +15 HP.`);
+    }
+  }
+
+  if (typeof window.recordPaperAiOutcome === 'function') {
+    window.recordPaperAiOutcome(match, activeEnemy, chosenTarget, dmg);
+  }
+
+  checkOutcomeOrAdvance();
+}
+
 
 function runEnemyStep() {
   if (!match || match.over || match.turnSide !== 'enemy') return;
@@ -721,4 +805,96 @@ function renderAll() {
 }
 
 renderAll();
-                                                       
+function enhancePaperGameFeatures() {
+  if (typeof window.choosePaperAiAttacker !== 'function') {
+    window.choosePaperAiAttacker = function choosePaperAiAttacker(_match, defaultAttacker) {
+      return defaultAttacker;
+    };
+  }
+
+  if (typeof window.choosePaperAiTarget !== 'function') {
+    window.choosePaperAiTarget = function choosePaperAiTarget(_match, _attacker, alivePlayers) {
+      if (!Array.isArray(alivePlayers) || !alivePlayers.length) return null;
+      const king = alivePlayers.find((f) => f && f.isKing && f.hp > 0);
+      if (king && Math.random() < 0.4) return king;
+      return alivePlayers[Math.floor(Math.random() * alivePlayers.length)];
+    };
+  }
+
+  if (typeof window.recordPaperAiOutcome !== 'function') {
+    window.recordPaperAiOutcome = function recordPaperAiOutcome() {};
+  }
+}
+
+enhancePaperGameFeatures();
+    function initPaperDevPanel() {
+  if (document.getElementById('paperDevPanel')) return;
+
+  const panel = document.createElement('div');
+  panel.id = 'paperDevPanel';
+  panel.style.cssText =
+    'position:fixed;right:12px;bottom:12px;z-index:9999;background:rgba(15,15,20,0.92);color:#fff;border:1px solid rgba(255,255,255,0.2);border-radius:8px;padding:8px 10px;font-family:sans-serif;font-size:12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;';
+
+  const label = document.createElement('span');
+  label.textContent = 'DEV';
+  label.style.fontWeight = '700';
+  panel.appendChild(label);
+
+  function addBtn(text, onClick) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = text;
+    btn.style.cssText =
+      'background:#2b2b38;color:#fff;border:1px solid rgba(255,255,255,0.2);border-radius:5px;padding:4px 8px;cursor:pointer;font-size:11px;';
+    btn.addEventListener('click', onClick);
+    panel.appendChild(btn);
+  }
+
+  addBtn('Heal +50', () => {
+    if (!match) return;
+    match.player.forEach((f) => {
+      if (f.hp > 0) f.hp = Math.min(f.maxHp, f.hp + 50);
+    });
+    log('DEV: Healed active player units +50 HP.');
+    renderBattle();
+  });
+
+  addBtn('Burn Enemy', () => {
+    if (!match) return;
+    const target = match.enemy.find((f) => f.hp > 0);
+    if (!target) return;
+    target.statuses = target.statuses || { burn: 0, freeze: 0, confused: false };
+    target.statuses.burn = (target.statuses.burn || 0) + 2;
+    log(`DEV: Applied 2 Burn to ${target.name}.`);
+    renderBattle();
+  });
+
+  addBtn('Freeze Enemy', () => {
+    if (!match) return;
+    const target = match.enemy.find((f) => f.hp > 0);
+    if (!target) return;
+    target.statuses = target.statuses || { burn: 0, freeze: 0, confused: false };
+    target.statuses.freeze = (target.statuses.freeze || 0) + 1;
+    log(`DEV: Applied 1 Freeze to ${target.name}.`);
+    renderBattle();
+  });
+
+  addBtn('Confuse Enemy', () => {
+    if (!match) return;
+    const target = match.enemy.find((f) => f.hp > 0);
+    if (!target) return;
+    target.statuses = target.statuses || { burn: 0, freeze: 0, confused: false };
+    target.statuses.confused = true;
+    log(`DEV: Confused ${target.name}.`);
+    renderBattle();
+  });
+
+  addBtn('Hide', () => {
+    panel.style.display = 'none';
+  });
+
+  document.body.appendChild(panel);
+}
+
+initPaperDevPanel();
+          

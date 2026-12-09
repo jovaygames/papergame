@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Paper Game Notebook - Online 1v1</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+  <div class="notebook-sheet">
+    <div class="top-bar">
+      <div>
+        <h1>Paper Game Notebook</h1>
+        <div class="muted">5-Slot Squads • Paper King (200 HP) • Lone-Boss Rule • 1v1 Online</div>
+      </div>
+      <div class="status-pills">
+        <span class="pill" id="winsPill">Wins: 0 / 50</span>
+        <span class="pill" id="adminPill">Admin: Locked</span>
+        <span class="pill" id="slotsPill">Slots: 1 / 5</span>
+      </div>
+    </div>
+
+    <div class="nav-tabs">
+      <button id="tabDraft" class="active-tab" onclick="switchTab('draft')">1. Squad Draft</button>
+      <button id="tabBattle" onclick="switchTab('battle')">2. Battle Arena</button>
+      <button id="tabCodex" onclick="switchTab('codex')">3. Codex & Admin</button>
+      <button id="tabOnline" onclick="switchTab('online')">4. Online Room</button>
+    </div>
+
+    <section id="panelDraft" class="panel active">
+      <div class="sketch-box">
+        <h2>Selected Squad (Max 5 Slots)</h2>
+        <div class="muted" style="margin-bottom:8px;">
+          Paper King is locked in (200 HP | 15 ATK). Bosses like King's Army take 4 slots and follow the lone-boss rule. TV is a normal 1-slot unit.
+        </div>
+        <div id="selectedLineup" class="lineup-bar"></div>
+        <div class="controls-row" style="margin-top:10px;">
+          <button class="btn-small btn-red" onclick="resetSquad()">Reset Squad</button>
+          <button class="btn-small btn-green" onclick="startMatch()">Start AI Practice</button>
+          <button class="btn-small btn-purple" onclick="startOnlineMatch()">Start 1v1 Online Match</button>
+        </div>
+      </div>
+      <div class="sketch-box">
+        <h3>Draft Roster</h3>
+        <div id="draftGrid" class="roster-grid"></div>
+      </div>
+    </section>
+
+    <section id="panelBattle" class="panel">
+      <div class="sketch-box">
+        <div class="top-bar" style="border:none; margin:0; padding:0;">
+          <div>
+            <h2 id="turnTitle">Battle Arena</h2>
+            <div class="muted" id="turnStatus">Draft a squad or join an Online Room to start.</div>
+          </div>
+          <div class="controls-row">
+            <button class="btn-small btn-green" onclick="startMatch()">New AI Match</button>
+            <button class="btn-small" onclick="switchTab('draft')">Draft</button>
+          </div>
+        </div>
+      </div>
+      <div class="battle-grid">
+        <div class="sketch-box">
+          <h3>Your Squad (Live HP)</h3>
+          <div id="playerTeam"></div>
+        </div>
+        <div class="sketch-box">
+          <h3>Opponent Squad (Live HP)</h3>
+          <div id="enemyTeam"></div>
+        </div>
+      </div>
+      <div class="sketch-box">
+        <h3>Actions & Targets</h3>
+        <div id="actionRow" class="controls-row"></div>
+        <div id="targetRow" class="controls-row"></div>
+      </div>
+      <div class="sketch-box">
+        <h3>Battle Log</h3>
+        <div id="battleLog" class="log-box"></div>
+      </div>
+    </section>
+
+    <section id="panelCodex" class="panel">
+      <div class="sketch-box">
+        <h2>Admin Passcode & Win Counter</h2>
+        <div class="controls-row">
+          <input id="adminInput" type="text" placeholder="Enter paperadmin" />
+          <button class="btn-purple" onclick="unlockAdmin()">Unlock Admin</button>
+          <button class="btn-green" onclick="addWins(10)">+10 Wins</button>
+          <button class="btn-small" onclick="addWins(50)">Set 50 Wins</button>
+          <button class="btn-small btn-red" onclick="resetProgress()">Reset</button>
+        </div>
+      </div>
+      <div class="sketch-box">
+        <h3>Unit & Boss Codex</h3>
+        <div id="codexGrid" class="roster-grid"></div>
+      </div>
+    </section>
+
+    <section id="panelOnline" class="panel">
+      <div class="sketch-box">
+        <h2>4-Character Online 1v1 Room & Discord Share</h2>
+        <div class="controls-row">
+          <button class="btn-green" onclick="createOnlineRoom()">Create Room</button>
+          <input id="roomInput" type="text" maxlength="4" style="width:95px; text-transform:uppercase;" placeholder="CODE" />
+          <button onclick="joinOnlineRoom()">Join Room</button>
+          <span class="pill" id="roomPill">Room: None</span>
+        </div>
+        <div class="controls-row" style="margin-top:10px;">
+          <input id="discordInput" type="text" style="flex:1; min-width:200px;" placeholder="Paste Discord invite link to copy/share" />
+          <button class="btn-small" onclick="copyDiscordLink()">Copy Invite</button>
+        </div>
+      </div>
+      <div class="sketch-box">
+        <h3>Room Chat (Live 1v1)</h3>
+        <div id="chatBox" class="chat-box"></div>
+        <div class="controls-row">
+          <input id="chatInput" type="text" style="flex:1;" placeholder="Chat with your opponent..." onkeydown="if(event.key==='Enter') sendOnlineChat()" />
+          <button onclick="sendOnlineChat()">Send</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="koModal" class="modal">
+    <div class="modal-box">
+      <h3>Paper King Down (0 HP)</h3>
+      <p class="muted">Your Paper King reached 0 HP. Continue with 100 HP or accept defeat?</p>
+      <div class="controls-row">
+        <button class="btn-green" onclick="continueMatch()">Continue (100 HP)</button>
+        <button class="btn-red" onclick="endMatch(false)">Accept Defeat</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="confusionMiniModal" class="modal">
+    <div class="modal-box">
+      <h3 id="confusionTitle">Confusion Mini-Game!</h3>
+      <p class="muted" id="confusionDesc">Win 2 out of 3 rounds of Rock-Paper-Scissors to act. Lose and your turn is wasted!</p>
+      <p class="muted" id="confusionScore">Round 1 of 3 • Wins: 0 | Losses: 0</p>
+      <div class="controls-row" style="margin-top:10px;">
+        <button class="btn-green" onclick="pickConfusionMove('Rock')">Rock</button>
+        <button class="btn-green" onclick="pickConfusionMove('Paper')">Paper</button>
+        <button class="btn-green" onclick="pickConfusionMove('Scissors')">Scissors</button>
+      </div>
+      <div id="confusionRoundLog" class="muted" style="margin-top:10px;"></div>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+  </html>
+  

@@ -10,7 +10,7 @@ const ROSTER = {
   doodle_ninja: { id: 'doodle_ninja', name: 'Doodle Ninja', role: 'Human', hp: 95, atk: 30, slots: 1, desc: 'Fast skirmisher.' },
   giant: { id: 'giant', name: 'Giant', role: 'Human', hp: 115, atk: 40, slots: 1, desc: 'Blood Bar (0-4): +10/+15/+25/+35 DMG when spending Blood.' },
   tv: { id: 'tv', name: 'TV', role: 'Standard', hp: 100, atk: 20, slots: 1, desc: '1-slot unit (no 50-win gate). Copies up to 2 abilities on board.' },
-  kings_army: { id: 'kings_army', name: "King's Army", role: 'Boss', hp: 350, atk: 50, slots: 4, boss: true, winsReq: 50, desc: '4-slot Boss (50 wins or Admin). Lone-boss rule applies.' },
+  kings_army: { id: 'kings_army', name: "King's Army", role: 'Boss', hp: 350, atk: 50, slots: 4, boss: true, winsReq: 50, desc: '4-slot Boss (50 wins or Admin). Deploys solo without Paper King.' },
   bill_cipher: { id: 'bill_cipher', name: 'Bill Cipher', role: 'Admin', hp: 300, atk: 80, slots: 1, adminOnly: true, desc: 'Admin reality-warping unit.' },
   void_king: { id: 'void_king', name: 'Void King', role: 'Admin', hp: 450, atk: 120, slots: 1, adminOnly: true, desc: 'Admin endgame monarch.' }
 };
@@ -41,23 +41,46 @@ function usedSlots() {
 }
 
 function isUnlocked(u) {
-  if (u.adminOnly) return admin;
+  if (!u) return false;
+  if (u.adminOnly) return Boolean(admin);
   if (u.winsReq && wins < u.winsReq && !admin) return false;
   return true;
+}
+
+function hasActiveBoss() {
+  return squad.some((id) => Boolean(ROSTER[id]?.boss));
 }
 
 function canDraft(id) {
   const u = ROSTER[id];
   if (!u || id === 'paper_king' || squad.includes(id) || !isUnlocked(u)) return false;
-  if (u.boss) return squad.length === 1 && squad[0] === 'paper_king' && u.slots <= 4;
-  if (squad.some((x) => ROSTER[x]?.boss)) return false;
+  if (u.boss) return true;
+  if (hasActiveBoss()) return (u.slots || 1) <= 4;
   return usedSlots() + (u.slots || 1) <= 5;
 }
 
 function toggleDraft(id) {
-  if (id === 'paper_king') return;
-  if (squad.includes(id)) squad = squad.filter((x) => x !== id);
-  else if (canDraft(id)) squad.push(id);
+  const u = ROSTER[id];
+  if (!u || id === 'paper_king') return;
+
+  if (squad.includes(id)) {
+    squad = squad.filter((x) => x !== id);
+    if (u.boss && squad.length === 0) {
+      squad = ['paper_king'];
+    }
+    renderAll();
+    return;
+  }
+
+  if (!canDraft(id)) return;
+
+  if (u.boss) {
+    squad = [id];
+  } else if (hasActiveBoss()) {
+    squad = ['paper_king', id];
+  } else {
+    squad.push(id);
+  }
   renderAll();
 }
 
@@ -83,6 +106,7 @@ function addWins(n) {
 function resetProgress() {
   wins = 0;
   admin = false;
+  squad = ['paper_king'];
   localStorage.removeItem('pgn_wins');
   localStorage.removeItem('pgn_admin');
   renderAll();
@@ -98,7 +122,7 @@ function makeFighter(id, side, idx) {
     hp: base.hp,
     maxHp: base.hp,
     atk: base.atk,
-    isKing: id === 'paper_king',
+    isKing: id === 'paper_king' || Boolean(base.boss),
     blood: 0,
     statuses: { burn: 0, freeze: 0, confused: false }
   };
@@ -109,7 +133,9 @@ function startMatch() {
   const enemy = [
     makeFighter('paper_king', 'e', 0),
     makeFighter('sword_guy', 'e', 1),
-    makeFighter('spellbook_guy', 'e', 2)
+    makeFighter('spellbook_guy', 'e', 2),
+    makeFighter('battle_axe', 'e', 3),
+    makeFighter('doodle_ninja', 'e', 4)
   ];
   match = {
     online: false,
@@ -122,7 +148,7 @@ function startMatch() {
     logs: []
   };
   selectedAction = null;
-  log('AI practice match started!');
+  log('AI practice match started (5-slot enemy squad)!');
   switchTab('battle');
   renderBattle();
 }
@@ -168,10 +194,18 @@ function selectAction(mode) {
   renderBattle();
 }
 
-function handlePlayerAction(targetUid) {
+function onEnemyCardClick(targetUid) {
+  if (!match || match.over || match.turnSide !== 'player') return;
+  const mode = selectedAction || 'atk';
+  handlePlayerAction(targetUid, mode);
+}
+
+function handlePlayerAction(targetUid, forcedMode) {
   if (!match || match.over || match.turnSide !== 'player') return;
   const attacker = getActiveFighter();
   if (!attacker || attacker.hp <= 0) return;
+
+  const modeToUse = forcedMode || selectedAction || 'atk';
 
   if (attacker.statuses.freeze > 0) {
     attacker.statuses.freeze -= 1;
@@ -182,7 +216,7 @@ function handlePlayerAction(targetUid) {
     return;
   }
 
-  const execute = () => performAttack(targetUid, selectedAction);
+  const execute = () => performAttack(targetUid, modeToUse);
 
   if (attacker.statuses.confused) {
     startConfusionMiniGame(attacker, execute, () => {
@@ -270,8 +304,8 @@ function tickBurnForSide(list) {
       log(`${u.name} took 5 Burn damage (${u.statuses.burn} rounds left).`);
     }
   });
-               }
-              function checkOutcomeOrAdvance() {
+  }
+        function checkOutcomeOrAdvance() {
   const myKing = match.player.find((f) => f.isKing);
   if (myKing && myKing.hp <= 0) {
     document.getElementById('koModal').classList.add('open');
@@ -295,7 +329,7 @@ function continueMatch() {
   if (myKing) myKing.hp = 100;
   match.kingStreak = 0;
   document.getElementById('koModal').classList.remove('open');
-  log('Paper King continued with 100 HP!');
+  log('Leader continued with 100 HP!');
   nextTurn();
 }
 
@@ -506,6 +540,8 @@ function copyDiscordLink() {
 function renderBattle() {
   if (!match) return;
   const active = getActiveFighter();
+  const canInteractEnemy = !match.over && match.turnSide === 'player' && active && active.hp > 0;
+
   document.getElementById('turnTitle').textContent = match.over
     ? 'Match Finished'
     : `${match.turnSide === 'player' ? 'Your' : 'Opponent'} Turn`;
@@ -517,12 +553,13 @@ function renderBattle() {
     document.getElementById(elId).innerHTML = list.map((f) => {
       const pct = Math.max(0, Math.min(100, Math.round((f.hp / f.maxHp) * 100)));
       const isAct = active && active.uid === f.uid && f.hp > 0;
+      const clickableEnemy = isEnemy && canInteractEnemy && f.hp > 0;
       const tags = [];
       if (f.statuses?.burn > 0) tags.push(`<span class="tag burn">Burn ${f.statuses.burn}r</span>`);
       if (f.statuses?.freeze > 0) tags.push(`<span class="tag freeze">Freeze ${f.statuses.freeze}r</span>`);
       if (f.statuses?.confused) tags.push(`<span class="tag confused">Confused</span>`);
       return `
-        <div class="fighter-card ${f.hp <= 0 ? 'ko' : ''} ${isAct ? 'active' : ''}">
+        <div class="fighter-card ${f.hp <= 0 ? 'ko' : ''} ${isAct ? 'active' : ''}" ${clickableEnemy ? `style="cursor:pointer;outline:${selectedAction ? '2px dashed #e57373' : 'none'};" onclick="onEnemyCardClick('${f.uid}')"` : ''}>
           <div><strong>${f.name}</strong> <span class="muted">(${f.role})</span></div>
           <div class="hp-bar"><div class="hp-fill ${isEnemy ? 'enemy' : ''}" style="width:${pct}%"></div></div>
           <div class="muted">HP ${f.hp}/${f.maxHp} • ATK ${f.atk}${f.id === 'giant' ? ` • Blood ${f.blood}/4` : ''}</div>
@@ -539,7 +576,7 @@ function renderBattle() {
   const targetRow = document.getElementById('targetRow');
   targetRow.innerHTML = '';
 
-  if (!match.over && match.turnSide === 'player' && active && active.hp > 0) {
+  if (canInteractEnemy) {
     let btns = `<button class="btn-green" onclick="selectAction('atk')">Attack</button>`;
     if (active.id === 'giant' && active.blood > 0) {
       btns += `<button class="btn-purple" onclick="selectAction('blood')">Blood Strike (+${BLOOD_TIERS[Math.min(4, active.blood)]})</button>`;
@@ -602,3 +639,4 @@ function renderAll() {
 }
 
 renderAll();
+      

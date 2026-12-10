@@ -109,43 +109,12 @@
     .tag.burn { background: #ffe0b2; color: #e65100; }
     .tag.freeze { background: #b3e5fc; color: #01579b; }
     .tag.confused { background: #e1bee7; color: #4a148c; }
-    .log-box, .chat-box {
-      background: #fffdf8;
-      border: 1px solid #cfc7b6;
-      border-radius: 8px;
-      padding: 10px;
-      max-height: 180px;
-      overflow-y: auto;
-      font-size: 13px;
-      margin-top: 10px;
-    }
-    .modal {
-      display: none;
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, 0.55);
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-    }
-    .modal.open { display: flex; }
-    .modal-card {
-      background: #fffdf8;
-      border-radius: 12px;
-      padding: 16px;
-      max-width: 380px;
-      width: 100%;
-    }
-    .row-gap {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-      margin: 8px 0;
-    }
-  </style>
-</head>
+    
+  
+      
 <body>
+    <div class="notebook-sheet">
+    
   <div class="topbar">
     <span class="pill" id="winsPill">Wins: 0 / 50</span>
     <span class="pill" id="adminPill">Admin: Locked</span>
@@ -180,7 +149,8 @@
       <button class="btn-small" onclick="startMatch()">Start AI Match</button>
     </div>
 
-    <div id="draftGrid" class="grid"></div>
+    <div id="draftGrid" class="roster-grid"></div>
+    
   </section>
 
   <!-- BATTLE PANEL -->
@@ -196,7 +166,8 @@
       </div>
     </div>
 
-    <div class="battle-cols">
+    <div class="battle-grid">
+    
       <div>
         <h4>Your Squad</h4>
         <div id="playerTeam"></div>
@@ -214,7 +185,9 @@
 
   <!-- CODEX PANEL -->
   <section id="panelCodex" class="panel">
-    <div id="codexGrid" class="grid"></div>
+    <div id="codexGrid" class="roster-grid"></div>
+    
+    
   </section>
 
   <!-- ONLINE ROOM PANEL -->
@@ -241,7 +214,8 @@
 
   <!-- LEADER KO MODAL -->
   <div id="koModal" class="modal">
-    <div class="modal-card">
+    <div class="modal-box">
+    
       <h3>Leader Defeated!</h3>
       <p class="muted">Continue with 100 HP or end the match.</p>
       <div class="row-gap">
@@ -253,7 +227,8 @@
 
   <!-- CONFUSION RPS MINI-GAME MODAL -->
   <div id="confusionMiniModal" class="modal">
-    <div class="modal-card">
+    <div class="modal-box">
+    
       <h3 id="confusionTitle">Confused!</h3>
       <div id="confusionScore" class="muted">Round 1 of 3 • Wins: 0 | Losses: 0</div>
       <p id="confusionRoundLog">Win 2 out of 3 rounds to act!</p>
@@ -264,7 +239,8 @@
       </div>
     </div>
   </div>
-
+  </div>
+    
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="paper.js"></script>
   <script src="game.js"></script>

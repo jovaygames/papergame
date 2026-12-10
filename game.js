@@ -278,8 +278,10 @@ function performAttack(targetUid, mode) {
       attacker.blood = Math.min(4, attacker.blood + 1);
     }
   }
-
-  target.hp = Math.max(0, target.hp - dmg);
+  if (attacker.id === 'cyborg') { cyBatGain(attacker, 1, log); }
+    
+    dmg = cySplitDmg(target, dmg, [...match.player, ...match.enemy], (u, n) => { u.hp = Math.max(0, u.hp - n); return n; });
+  
   log(`${attacker.name} hit ${target.name} for ${dmg} DMG.`);
 
   if (target.isKing) {

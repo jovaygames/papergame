@@ -29,7 +29,8 @@ function cySplitDmg(target, dmg, allUnits, applyFn) { if (!target || dmg <= 0 ||
   function cyBtLink(a, b, logFn) { if (!a || !b || a.uid === b.uid) return false; a.btLinkedTo = b.uid; b.btLinkedTo = a.uid; if (logFn) logFn(`${a.name} and ${b.name} linked via Bluetooth Connect!`); return true; }
 function cyBtTakeHp(cyborg, target, amt, logFn) { if (!cyborg || !target || amt <= 0) return 0; const avail = Math.max(0, target.hp - 1); const moved = Math.min(amt, avail); if (moved <= 0) { if (logFn) logFn(`Cannot take lethal HP from ${target.name} (must keep at least 1 HP).`); return 0; } target.hp -= moved; cyborg.hp = Math.min(cyborg.maxHp || cyborg.hp + moved, cyborg.hp + moved); if (logFn) logFn(`${cyborg.name} pulled ${moved} HP from ${target.name} (${target.name}: ${target.hp} HP, ${cyborg.name}: ${cyborg.hp} HP).`); return moved; }
 function cyBtGiveDmg(cyborg, target, amt, logFn) { if (!cyborg || !target || amt <= 0) return 0; const maxGive = Math.max(0, cyborg.hp - 1); const maxTake = Math.max(0, target.hp - 1); const moved = Math.min(amt, maxGive, maxTake); if (moved <= 0) { if (logFn) logFn(`Bluetooth transfer blocked: neither ${cyborg.name} nor ${target.name} can take lethal damage.`); return 0; } cyborg.hp -= moved; target.hp -= moved; if (logFn) logFn(`${cyborg.name} shifted ${moved} damage to ${target.name} (${cyborg.name}: ${cyborg.hp} HP, ${target.name}: ${target.hp} HP).`); return moved; }
-                                                                                                                                                                                                                                                                                                                                                                                                                                            
+ function cyRobotHeal(healer, target, amt, cost, logFn) { if (!healer || !target || !isRobotUnit(target)) return false; const need = cost || 0; if ((healer.battery || 0) < need) { if (logFn) logFn(`${healer.name} needs ${need} Battery.`); return false; } healer.battery = Math.max(0, (healer.battery || 0) - need); const before = target.hp; target.hp = Math.min(target.maxHp || target.hp + amt, target.hp + amt); const healed = target.hp - before; if (logFn) logFn(`${healer.name} repaired ${target.name} for +${healed} HP (Battery: ${healer.battery}/4).`); return true; }
+  
 // Online PeerJS 1v1 State
 let peer = null;
 let conn = null;
@@ -251,8 +252,31 @@ function performAttack(targetUid, mode) {
   if (!match || match.over || match.turnSide !== 'player') return;
   const attacker = getActiveFighter();
   const target = match.enemy.find((f) => f.uid === targetUid && f.hp > 0);
-  if (!attacker || attacker.hp <= 0 || !target) return;
-
+    if (!attacker || attacker.hp <= 0) return;
+  const friendTarget = match.player.find((f) => f.uid === targetUid && f.hp > 0);
+  const allyTarget = [...match.player, ...match.enemy].find((f) => f.uid === targetUid && f.hp > 0);
+  if (attacker.id === 'cyborg' && (mode === 'bt_link' || mode === 'bt_take' || mode === 'bt_give' || mode === 'battery_heal')) {
+    if (mode === 'bt_link') {
+      if (!friendTarget || friendTarget.uid === attacker.uid) {
+        log('Bluetooth Connect can only link to a friendly unit!');
+        return;
+      }
+      cyBtLink(attacker, friendTarget, log);
+    } else if (mode === 'bt_take') {
+      if (!allyTarget) return;
+      cyBtTakeHp(attacker, allyTarget, 10, log);
+    } else if (mode === 'bt_give') {
+      if (!allyTarget) return;
+      cyBtGiveDmg(attacker, allyTarget, 10, log);
+    } else if (mode === 'battery_heal') {
+      if (!allyTarget) return;
+      cyRobotHeal(attacker, allyTarget, 20, 1, log);
+    }
+    selectedAction = null;
+    checkOutcomeOrAdvance();
+    return;
+                                         }
+               
   if (mode === 'burn' || mode === 'freeze' || mode === 'confusion') {
     target.statuses = target.statuses || { burn: 0, freeze: 0, confused: false };
     if (mode === 'burn') {

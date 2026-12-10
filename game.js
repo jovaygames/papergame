@@ -5,11 +5,11 @@ const ROSTER = {
   eraser_monk: { id: 'eraser_monk', name: 'Eraser Monk', role: 'Healer', hp: 95, atk: 15, slots: 1, desc: 'Heals your Paper King +15 HP on attack.' },
   drawn_rogue: { id: 'drawn_rogue', name: 'Drawn Rogue', role: 'Assassin', hp: 85, atk: 45, slots: 1, desc: 'High-ATK glass cannon.' },
   vampire_lord: { id: 'vampire_lord', name: 'Vampire Lord', role: 'Monster', hp: 100, atk: 25, slots: 1, desc: 'Heals +10 HP when dealing damage.' },
-  cyber_mech: { id: 'cyber_mech', name: 'Cyber Mech', role: 'Robot', hp: 130, atk: 20, slots: 1, desc: 'Frontline soak tank.' },
+  cyborg: { id: 'cyborg', name: 'Cyborg', role: 'Robot', hp: 130, atk: 25, slots: 4, desc: 'Robot: Bleed immune, no normal heal. 4 copy slots, Laser (25 DMG), Battery & Bluetooth Connect.' },
   spellbook_guy: { id: 'spellbook_guy', name: 'Spellbook Guy', role: 'Human', hp: 90, atk: 35, slots: 1, desc: 'Spells: Burn (4 rds, 5 DMG/rd), Freeze (4 rds, 0 DMG), Confusion (2/3 RPS mini-game to act).' },
   doodle_ninja: { id: 'doodle_ninja', name: 'Doodle Ninja', role: 'Human', hp: 95, atk: 30, slots: 1, desc: 'Fast skirmisher.' },
   giant: { id: 'giant', name: 'Giant', role: 'Human', hp: 115, atk: 40, slots: 1, desc: 'Blood Bar (0-4): +10/+15/+25/+35 DMG when spending Blood.' },
-  tv: { id: 'tv', name: 'TV', role: 'Standard', hp: 100, atk: 20, slots: 1, desc: '1-slot unit (no 50-win gate). Copies up to 2 abilities on board.' },
+  tv: { id: 'tv', name: 'TV', role: 'Robot', hp: 100, atk: 0, slots: 2, desc: 'Robot: Bleed immune, no normal heal. 0 base ATK, 2-slot ability copy.' },
   kings_army: { id: 'kings_army', name: "King's Army", role: 'Boss', hp: 350, atk: 50, slots: 4, boss: true, winsReq: 50, desc: '4-slot Boss (50 wins or Admin). Deploys solo without Paper King.' },
   bill_cipher: { id: 'bill_cipher', name: 'Bill Cipher', role: 'Admin', hp: 300, atk: 80, slots: 1, adminOnly: true, desc: 'Admin reality-warping unit.' },
   void_king: { id: 'void_king', name: 'Void King', role: 'Admin', hp: 450, atk: 120, slots: 1, adminOnly: true, desc: 'Admin endgame monarch.' }
@@ -21,7 +21,12 @@ let admin = localStorage.getItem('pgn_admin') === '1';
 let squad = ['paper_king'];
 let match = null;
 let selectedAction = null;
-
+function isRobotUnit(u) { return !!u && (u.role === 'Robot' || u.id === 'cyborg' || u.id === 'tv'); }
+function canHealUnit(u) { return !!u && !isRobotUnit(u); }
+function applyBleed(u, amt, logFn) { if (!u || isRobotUnit(u)) { if (logFn && u) logFn(`${u.name} is immune to Bleed.`); return 0; } u.hp = Math.max(0, u.hp - amt); return amt; }
+function cyBatGain(u, n, logFn) { if (!u || u.id !== 'cyborg') return 0; u.battery = Math.min(4, (u.battery || 0) + (n || 1)); if (logFn) logFn(`${u.name} Battery: ${u.battery}/4.`); return u.battery; }
+function cySplitDmg(target, dmg, allUnits, applyFn) { if (!target || dmg <= 0 || !Array.isArray(allUnits)) return applyFn ? applyFn(target, dmg) : dmg; const partner = allUnits.find(u => u && u.uid !== target.uid && u.hp > 0 && (u.btLinkedTo === target.uid || target.btLinkedTo === u.uid)); if (!partner) return applyFn ? applyFn(target, dmg) : dmg; const half = Math.ceil(dmg / 2); const rem = Math.max(0, dmg - half); return (applyFn ? applyFn(target, half) : half) + (applyFn ? applyFn(partner, rem) : rem); }
+  
 // Online PeerJS 1v1 State
 let peer = null;
 let conn = null;

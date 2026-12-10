@@ -467,60 +467,7 @@ function runEnemyStep() {
 }
 
 
-function runEnemyStep() {
-  if (!match || match.over || match.turnSide !== 'enemy') return;
 
-  const aliveEnemies = match.enemy
-    .map((f, idx) => ({ fighter: f, idx }))
-    .filter((entry) => entry.fighter.hp > 0);
-  const aliveTargets = match.player.filter((f) => f.hp > 0);
-
-  if (!aliveEnemies.length || !aliveTargets.length) {
-    checkOutcomeOrAdvance();
-    return;
-  }
-
-  const chosen = typeof choosePaperAiAttacker === 'function'
-    ? choosePaperAiAttacker(aliveEnemies)
-    : aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
-
-  if (!chosen) {
-    checkOutcomeOrAdvance();
-    return;
-  }
-
-  match.turnIndex = chosen.idx;
-  const attacker = chosen.fighter;
-  renderBattle();
-
-  if (attacker.statuses.freeze > 0) {
-    attacker.statuses.freeze -= 1;
-    log(`Enemy ${attacker.name} is Frozen and deals 0 DMG (${attacker.statuses.freeze} rounds left).`);
-    setTimeout(() => checkOutcomeOrAdvance(), 350);
-    return;
-  }
-
-  if (attacker.statuses.confused) {
-    attacker.statuses.confused = false;
-    if (Math.random() < 0.5) {
-      log(`Enemy ${attacker.name} is Confused and wasted their turn!`);
-      setTimeout(() => checkOutcomeOrAdvance(), 350);
-      return;
-    }
-    log(`Enemy ${attacker.name} pushed through Confusion!`);
-  }
-
-  const target = typeof choosePaperAiTarget === 'function'
-    ? choosePaperAiTarget(attacker, aliveTargets)
-    : aliveTargets[Math.floor(Math.random() * aliveTargets.length)];
-
-  if (target) {
-    target.hp = Math.max(0, target.hp - attacker.atk);
-    log(`Enemy ${attacker.name} attacked ${target.name} for ${attacker.atk} DMG.`);
-  }
-
-  setTimeout(() => checkOutcomeOrAdvance(), 350);
-}
 
 // Confusion 2/3 Rock-Paper-Scissors Mini-Game
 function startConfusionMiniGame(unit, onWin, onLose) {
@@ -672,15 +619,6 @@ function copyDiscordLink() {
   if (link && navigator.clipboard) navigator.clipboard.writeText(link);
 }
 
-function renderBattle() {
-  if (!match) return;
-  const active = getActiveFighter();
-  const canInteractEnemy = !match.over && match.turnSide === 'player' && active && active.hp > 0;
-
-  document.getElementById('turnTitle').textContent = match.over
-    ? 'Match Finished'
-    : `${match.turnSide === 'player' ? 'Your' : 'Opponent'} Turn`;
-  document.getElementById('turnStatus').textContent = active
  function renderBattle() {
   if (!match) return;
   const active = getActiveFighter();

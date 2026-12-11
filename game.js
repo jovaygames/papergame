@@ -671,23 +671,36 @@ function copyDiscordLink() {
       const isAct = active && active.uid === f.uid && f.hp > 0;
       const clickableEnemy = isEnemy && canInteractEnemy && f.hp > 0;
       const clickablePlayer = !isEnemy && canInteractEnemy && f.hp > 0;
-      const cardStyle = clickableEnemy
-        ? `style="cursor:pointer;outline:${selectedAction ? '2px dashed #e57373' : 'none'};"`
-        : clickablePlayer
-        ? `style="cursor:pointer;outline:${isAct ? '2px solid #81c784' : 'none'};"`
-        : '';
-      const cardClick = clickableEnemy
-        ? `onclick="onEnemyCardClick('${f.uid}')"`
-        : clickablePlayer
-        ? `onclick="selectAttackerByUid('${f.uid}')"`
-        : '';
-      const tags = [];
-      if (f.statuses?.burn > 0) tags.push(`<span class="tag burn">Burn ${f.statuses.burn}r</span>`);
-      if (f.statuses?.freeze > 0) tags.push(`<span class="tag freeze">Freeze ${f.statuses.freeze}r</span>`);
-      if (f.statuses?.confused) tags.push(`<span class="tag confused">Confused</span>`);
-      if (f.id === 'giant') tags.push(`<span class="tag">Blood ${f.blood || 0}/4</span>`);
+      const isCyborgFriendlyMode =
+  active &&
+  active.id === 'cyborg' &&
+  ['bt_link', 'bt_take', 'bt_give', 'battery_heal'].includes(selectedAction);
 
-      return `
+const cardStyle = clickableEnemy
+  ? `style="cursor:pointer;outline:${selectedAction ? '2px dashed #e57373' : 'none'};"`
+  : (clickablePlayer && isCyborgFriendlyMode)
+  ? `style="cursor:pointer;outline:2px dashed #64b5f6;"`
+  : clickablePlayer
+  ? `style="cursor:pointer;outline:${isAct ? '2px solid #81c784' : 'none'};"`
+  : '';
+
+const cardClick = clickableEnemy
+  ? `onclick="onEnemyCardClick('${f.uid}')"`
+  : (clickablePlayer && isCyborgFriendlyMode)
+  ? `onclick="onEnemyCardClick('${f.uid}')"`
+  : clickablePlayer
+  ? `onclick="selectAttackerByUid('${f.uid}')"`
+  : '';
+
+const tags = [];
+if (f.statuses?.burn > 0) tags.push(`<span class="tag burn">Burn ${f.statuses.burn}r</span>`);
+if (f.statuses?.freeze > 0) tags.push(`<span class="tag freeze">Freeze ${f.statuses.freeze}r</span>`);
+if (f.statuses?.confused) tags.push(`<span class="tag confused">Confused</span>`);
+if (f.id === 'giant') tags.push(`<span class="tag">Blood ${f.blood || 0}/4</span>`);
+if (f.linkedUid) tags.push(`<span class="tag">Linked</span>`);
+
+return `
+  
         <div class="fighter-card ${isAct ? 'active' : ''} ${f.hp <= 0 ? 'ko' : ''}" ${cardStyle} ${cardClick}>
           <div><strong>${f.name}</strong> <span class="muted">[${f.role}]</span></div>
           <div class="hp-bar"><div class="hp-fill ${isEnemy ? 'enemy' : ''}" style="width:${pct}%"></div></div>
@@ -723,12 +736,36 @@ function copyDiscordLink() {
         `<button class="btn-small btn-red ${selectedAction === 'blood' ? 'active-tab' : ''}" onclick="selectAction('blood')">Spend ${active.blood} Blood (+${bonus} DMG)</button>`
       );
     }
+        if (active && active.id === 'cyborg') {
+      const cyborgMoves = [
+        { mode: 'bt_link', label: 'BT Link' },
+        { mode: 'bt_take', label: 'BT Take HP' },
+        { mode: 'bt_give', label: 'BT Give DMG' },
+        { mode: 'battery_heal', label: 'Battery Heal' }
+      ];
+      cyborgMoves.forEach((m) => {
+        buttons.push(
+          `<button class="btn-small ${selectedAction === m.mode ? 'active-tab' : ''}" onclick="selectAction('${m.mode}')">${m.label}</button>`
+        );
+      });
+        }
     actionRow.innerHTML = buttons.join('');
+        const aliveEnemies = match.enemy.filter((f) => f.hp > 0);
+        const isCyborgFriendlyTarget =
+      active &&
+      active.id === 'cyborg' &&
+      ['bt_link', 'bt_take', 'bt_give', 'battery_heal'].includes(selectedAction);
+    
+      
 
-    const aliveEnemies = match.enemy.filter((f) => f.hp > 0);
-    targetRow.innerHTML = aliveEnemies
-      .map((f) => `<button class="btn-small" onclick="onEnemyCardClick('${f.uid}')">Target: ${f.name} (${f.hp} HP)</button>`)
+    const targetPool = isCyborgFriendlyTarget
+      ? [...match.player.filter((f) => f.hp > 0), ...aliveEnemies]
+      : aliveEnemies;
+
+    targetRow.innerHTML = targetPool
+      .map((f) => `<button class="btn-small" onclick="onEnemyCardClick('${f.uid}')">Target: ${f.name} (${f.hp}/${f.maxHp} HP)</button>`)
       .join('');
+                                      
   }
 
   document.getElementById('battleLog').innerHTML = match.logs.map((entry) => `<div>• ${entry}</div>`).join('');

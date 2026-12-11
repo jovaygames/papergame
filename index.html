@@ -226,7 +226,7 @@
   </div>
 
   <!-- CONFUSION RPS MINI-GAME MODAL -->
-  <div id="confusionMiniModal" class="modal">
+  <div id="confusionMiniModal" class="modal">,
     <div class="modal-box">
     
       <h3 id="confusionTitle">Confused!</h3>
@@ -258,7 +258,173 @@
     if (typeof getPaperAiDifficulty === 'function') {
       selectAiDiff(getPaperAiDifficulty());
     }
+  <!-- SECRET DEV & INSPECTOR PANEL (HIDDEN BY DEFAULT) -->
+<div id="pgnDevPanel" style="display:none;position:fixed;right:12px;bottom:12px;width:min(420px,92vw);max-height:70vh;overflow:auto;z-index:99999;background:#141418;color:#f3f4f6;border:2px solid #81c784;border-radius:12px;padding:12px;font-family:monospace;font-size:12px;box-shadow:0 10px 30px rgba(0,0,0,.6);">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+    <strong>PGN Dev Inspector</strong>
+    <div style="display:flex;gap:6px;">
+      <button type="button" id="pgnInspectBtn" style="padding:4px 8px;cursor:pointer;">Inspect: OFF</button>
+      <button type="button" id="pgnCopyBtn" style="padding:4px 8px;cursor:pointer;">Copy</button>
+      <button type="button" id="pgnClearBtn" style="padding:4px 8px;cursor:pointer;">Clear</button>
+      <button type="button" id="pgnHideBtn" style="padding:4px 8px;cursor:pointer;">Hide</button>
+    </div>
+  </div>
+  <div id="pgnInspectInfo" style="background:#1e1e26;padding:8px;border-radius:8px;margin-bottom:8px;white-space:pre-wrap;word-break:break-word;">Tap "Inspect: OFF", then tap any button or card on screen to inspect it.</div>
+  <div id="pgnErrorList" style="background:#1e1e26;padding:8px;border-radius:8px;white-space:pre-wrap;word-break:break-word;">No errors captured yet.</div>
+</div>
+
+<script>
+(function () {
+  const panel = document.getElementById('pgnDevPanel');
+  const inspectBtn = document.getElementById('pgnInspectBtn');
+  const copyBtn = document.getElementById('pgnCopyBtn');
+  const clearBtn = document.getElementById('pgnClearBtn');
+  const hideBtn = document.getElementById('pgnHideBtn');
+  const inspectInfo = document.getElementById('pgnInspectInfo');
+  const errorList = document.getElementById('pgnErrorList');
+  if (!panel) return;
+
+  const errors = [];
+  let inspectMode = false;
+  let lastInspected = null;
+
+  function renderErrors() {
+    if (!errors.length) {
+      errorList.textContent = 'No errors captured yet.';
+      return;
+    }
+    errorList.textContent = errors
+      .slice(-15)
+      .reverse()
+      .map((e, i) => `#${i + 1} [${e.type}] ${e.message}\n    ${e.source || ''}`)
+      .join('\n\n');
+  }
+
+  function recordError(type, message, source) {
+    errors.push({ type, message: String(message), source: source || '', time: new Date().toLocaleTimeString() });
+    renderErrors();
+  }
+
+  window.addEventListener('error', (ev) => {
+    const loc = ev.filename ? `${ev.filename}:${ev.lineno}:${ev.colno}` : '';
+    recordError('error', ev.message || 'Unknown error', loc);
+  });
+
+  window.addEventListener('unhandledrejection', (ev) => {
+    const reason = ev.reason && (ev.reason.stack || ev.reason.message) ? (ev.reason.stack || ev.reason.message) : ev.reason;
+    recordError('promise', reason || 'Unhandled rejection', '');
+  });
+
+  const origConsoleError = console.error.bind(console);
+  console.error = function (...args) {
+    recordError('console.error', args.map(a => (a && a.stack) || (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' '), '');
+    origConsoleError(...args);
+  };
+    
   </script>
-</body>
+  const DEV_PASS = 'paperdevjava';
+  const UNLOCK_KEY = 'pgn_dev_unlocked';
+
+  function showPanel() {
+    panel.style.display = 'block';
+    renderErrors();
+  }
+
+  function openDev(skipPrompt) {
+    if (skipPrompt || sessionStorage.getItem(UNLOCK_KEY) === '1') {
+      showPanel();
+      return;
+    }
+    const entered = window.prompt('Enter dev password:');
+    if (entered === DEV_PASS) {
+      sessionStorage.setItem(UNLOCK_KEY, '1');
+      showPanel();
+    } else if (entered !== null) {
+      window.alert('Incorrect password.');
+    }
+  }
+
+  function closeDev() {
+    inspectMode = false;
+    inspectBtn.textContent = 'Inspect: OFF';
+    panel.style.display = 'none';
+  }
+
+  // Optional: call lockPgnDev() if you want to require the password again
+  window.openPgnDev = () => openDev(false);
+  window.lockPgnDev = () => {
+    sessionStorage.removeItem(UNLOCK_KEY);
+    closeDev();
+  };
+
+  // URL trigger (?dev=paperdevjava or #dev=paperdevjava)
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('dev') === DEV_PASS || window.location.hash === `#dev=${DEV_PASS}`) {
+    sessionStorage.setItem(UNLOCK_KEY, '1');
+    showPanel();
+    }
+      // Secret unlock: 5 taps within 2 seconds anywhere on top header area
+  let taps = 0;
+  let tapTimer = null;
+  document.addEventListener('click', (e) => {
+    if (panel.contains(e.target)) return;
+    if (e.clientY <= 90) {
+      taps += 1;
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(() => { taps = 0; }, 2000);
+      if (taps >= 5) {
+        taps = 0;
+        openDev();
+      }
+    }
+  }, true);
+
+  // Click-to-inspect mode
+  inspectBtn.addEventListener('click', () => {
+    inspectMode = !inspectMode;
+    inspectBtn.textContent = inspectMode ? 'Inspect: ON (tap target)' : 'Inspect: OFF';
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!inspectMode) return;
+    if (panel.contains(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const el = e.target;
+    const handlerAttr = el.getAttribute('onclick') || '(none)';
+    const info = [
+      `Tag: <${el.tagName.toLowerCase()}>`,
+      `ID: ${el.id || '(none)'}`,
+      `Classes: ${el.className || '(none)'}`,
+      `Text: ${(el.innerText || '').trim().slice(0, 80) || '(none)'}`,
+      `onclick: ${handlerAttr}`
+    ].join('\n');
+
+    lastInspected = info;
+    inspectInfo.textContent = info;
+    inspectMode = false;
+    inspectBtn.textContent = 'Inspect: OFF';
+  }, true);
+
+  copyBtn.addEventListener('click', () => {
+    const report = `--- INSPECTED ---\n${lastInspected || 'None'}\n\n--- ERRORS ---\n${errorList.textContent}`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(report).catch(() => {});
+    }
+    copyBtn.textContent = 'Copied!';
+    setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1200);
+  });
+
+  clearBtn.addEventListener('click', () => {
+    errors.length = 0;
+    renderErrors();
+  });
+
+  hideBtn.addEventListener('click', closeDev);
+})();
+</script>
+  
+  </body>
   </html>
   

@@ -321,7 +321,7 @@
     origConsoleError(...args);
   };
     
-  </script>
+  
   const DEV_PASS = 'paperdevjava';
   const UNLOCK_KEY = 'pgn_dev_unlocked';
 
@@ -360,6 +360,7 @@
   // URL trigger (?dev=paperdevjava or #dev=paperdevjava)
   const params = new URLSearchParams(window.location.search);
   if (params.get('dev') === DEV_PASS || window.location.hash === `#dev=${DEV_PASS}`) {
+  
     
     sessionStorage.setItem(UNLOCK_KEY, '1');
     showPanel();

@@ -373,7 +373,7 @@ function continueMatch() {
   if (myKing) myKing.hp = 100;
   match.kingStreak = 0;
   document.getElementById('koModal').classList.remove('open');
-  log('Leader continued with 100 HP!');
+  log('Leader continued with 100 HP!'); 
   nextTurn();
 }
 

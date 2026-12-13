@@ -30,6 +30,11 @@ function cySplitDmg(target, dmg, allUnits, applyFn) { if (!target || dmg <= 0 ||
 function cyBtTakeHp(cyborg, target, amt, logFn) { if (!cyborg || !target || amt <= 0) return 0; const avail = Math.max(0, target.hp - 1); const moved = Math.min(amt, avail); if (moved <= 0) { if (logFn) logFn(`Cannot take lethal HP from ${target.name} (must keep at least 1 HP).`); return 0; } target.hp -= moved; cyborg.hp = Math.min(cyborg.maxHp || cyborg.hp + moved, cyborg.hp + moved); if (logFn) logFn(`${cyborg.name} pulled ${moved} HP from ${target.name} (${target.name}: ${target.hp} HP, ${cyborg.name}: ${cyborg.hp} HP).`); return moved; }
 function cyBtGiveDmg(cyborg, target, amt, logFn) { if (!cyborg || !target || amt <= 0) return 0; const maxGive = Math.max(0, cyborg.hp - 1); const maxTake = Math.max(0, target.hp - 1); const moved = Math.min(amt, maxGive, maxTake); if (moved <= 0) { if (logFn) logFn(`Bluetooth transfer blocked: neither ${cyborg.name} nor ${target.name} can take lethal damage.`); return 0; } cyborg.hp -= moved; target.hp -= moved; if (logFn) logFn(`${cyborg.name} shifted ${moved} damage to ${target.name} (${cyborg.name}: ${cyborg.hp} HP, ${target.name}: ${target.hp} HP).`); return moved; }
  function cyRobotHeal(healer, target, amt, cost, logFn) { if (!healer || !target || !isRobotUnit(target)) return false; const need = cost || 0; if ((healer.battery || 0) < need) { if (logFn) logFn(`${healer.name} needs ${need} Battery.`); return false; } healer.battery = Math.max(0, (healer.battery || 0) - need); const before = target.hp; target.hp = Math.min(target.maxHp || target.hp + amt, target.hp + amt); const healed = target.hp - before; if (logFn) logFn(`${healer.name} repaired ${target.name} for +${healed} HP (Battery: ${healer.battery}/4).`); return true; }
+  function cyBlink(u, friendTarget, log) {
+  if (!u || u.hp <= 0) return false;
+  if (!friendTarget || friendTarget.hp <= 0) return false;
+  return true;
+  }
   
 // Online PeerJS 1v1 State
 let peer = null;
@@ -905,5 +910,22 @@ enhancePaperGameFeatures();
   document.body.appendChild(panel);
 }
 
-initPaperDevPanel();
+try {
+  if (typeof enhancePaperGameFeatures === 'function') {
+    enhancePaperGameFeatures();
+  }
+  if (typeof renderAll === 'function') {
+    renderAll();
+  }
+  if (typeof initPaperDevPanel === 'function') {
+    initPaperDevPanel();
+  }
+} catch (err) {
+  console.error(err);
+  const box = document.createElement('pre');
+  box.style.cssText = 'position:fixed;inset:12px;z-index:99999;background:#1b1b1b;color:#ff6b6b;padding:14px;overflow:auto;white-space:pre-wrap;font-size:13px;';
+  box.textContent = 'Startup error: ' + (err && err.stack ? err.stack : err);
+  (document.body || document.documentElement).appendChild(box);
+}
+
           
